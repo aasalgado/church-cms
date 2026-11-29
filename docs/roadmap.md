@@ -107,8 +107,10 @@
 
 ### Sprint 4.5
 
-- [ ] Cognito & Admin Authentication
+- [ ] Cognito Hosted Login & Admin Authentication
+- [ ] Browser Session Cookies & Protected `/admin` Routes
 - [ ] Next.js frontend API integration for published CMS content following Sprint 4.4 backend completion
+- [x] DynamoDB-Backed Admin Sessions & Least-Privilege Local IAM — Completed
 
 ### Sprint 4.6
 

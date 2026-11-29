@@ -6,6 +6,7 @@ export default defineConfig({
     globals: false,
     include: [
       "lib/content-service-api.test.ts",
+      "lib/auth/sessions.test.ts",
       "services/content-read/test/handler.test.ts",
     ],
   },

@@ -127,3 +127,103 @@ The following items are explicitly not part of Sprint 4.4 and remain planned for
 The next planned sprint in the existing roadmap is Sprint 4.5: **Cognito & Admin Authentication**.
 
 This follows the current Phase 4 plan and continues the sequence from read-only backend delivery into protected admin functionality, persisting drafts, and the eventual publishing workflow.
+
+---
+
+## Sprint 4.5, Milestone 1 — Cognito User Pool & Auth
+
+### Status
+
+Completed
+
+### Goal
+
+Establish the Cognito User Pool and initial authentication flow for CMS administrators. This milestone sets up the foundation for secure admin access and prepares for session management integration.
+
+### Completed
+
+- Created the `CmsAdminUserPool` Cognito User Pool with the following settings:
+  - Email-based sign-up and sign-in.
+  - Auto-verified email addresses.
+  - Custom `admin` app client with secret, limited to `ADMIN_NO_SRP_AUTH` authentication flow.
+  - Explicitly set read and write permissions for the `email` attribute.
+  - Enabled user pool resource server with `cms-admin` scope.
+- Configured a custom domain for the Cognito User Pool.
+- Set up a test user in the Cognito User Pool with the `admin` group and `cms-admin` scope.
+- Updated the `dev` stage of the `cms-content-api` to include a Cognito authorizer for the `cms-admin` resource server scope.
+
+### Next Steps
+
+The next milestone will integrate the Cognito authentication flow into the admin interface, replacing the static login form with Cognito-hosted UI or custom UI components.
+
+---
+
+## Sprint 4.5, Milestone 2 — DynamoDB-Backed Administrator Sessions
+
+### Status
+
+Completed
+
+### Goal
+
+Implement the server-managed session foundation for CMS administrators without adding Cognito login routes, browser cookies, protected routes, or protected write endpoints.
+
+### DynamoDB session storage
+
+- Added the `CmsSessions` DynamoDB table through SAM with pay-per-request billing.
+- Used `sessionHash` as the String partition key.
+- Generated 32-byte cryptographically random opaque session IDs with `crypto.randomBytes(32)`.
+- Stored only the SHA-256 hex digest of each raw session ID; raw IDs are not written to DynamoDB or logs.
+- Enforced an absolute 24-hour session lifetime through `sessionExpiresAt` in epoch milliseconds.
+- Stored DynamoDB TTL in the `ttl` attribute as epoch seconds, with cleanup scheduled seven days after `sessionExpiresAt`.
+- Enforced expiration in application code independently of DynamoDB TTL, because TTL deletion is eventual.
+
+### Server-side session utilities
+
+- Added `lib/auth/session-core.ts` for cryptographic ID generation, SHA-256 hashing, lifetime constants, and expiration checks.
+- Added `lib/auth/sessions.ts` as a server-only module for DynamoDB-backed session operations.
+- Implemented `createSession()` with a conditional `PutCommand` that prevents overwriting an existing `sessionHash`.
+- Implemented `getSession()` with a strongly consistent `GetCommand` and application-level expired-session rejection.
+- Implemented `deleteSession()` with `DeleteCommand`.
+- Used AWS SDK v3 `DynamoDBDocumentClient` and the AWS SDK default credential provider chain.
+- Created no browser cookie or client-accessible session-token interface in this milestone.
+
+### Local least-privilege IAM
+
+- Created a manually managed `CmsSessionsLocalDevRole` outside SAM.
+- Configured the role trust relationship to permit assumption through the existing administrator IAM user relationship.
+- Attached restricted inline permissions for `dynamodb:PutItem`, `dynamodb:GetItem`, and `dynamodb:DeleteItem` only on the `CmsSessions` table ARN.
+- Configured the local `cms-dev` AWS CLI profile to assume the role through the existing default source profile.
+- Verified successful STS role assumption and temporary credential issuance.
+- Temporary credentials renew automatically through STS and AWS SDK credential-provider behavior.
+- Verified authorized `GetItem` access.
+- Verified that `ListTables` is denied with `AccessDeniedException`, demonstrating the role's reduced DynamoDB surface.
+
+This separation keeps infrastructure administration credentials separate from application runtime permissions and limits the local role's blast radius. Permanent source-profile credentials remain an identified migration risk; future administrator credential management should move toward IAM Identity Center or another temporary-credential workflow. A future ECS task role can provide the equivalent `CmsSessions` permissions through temporary runtime credentials without permanent access keys.
+
+### Testing and dependency management
+
+- Added unit coverage for session ID generation, SHA-256 hashing, expiration, conditional writes, retrieval, deletion, and DynamoDB error behavior.
+- Added separate mocked unit and live integration Vitest configurations.
+- Confirmed 15 unit tests pass across three suites.
+- Ran `npx tsc --noEmit` successfully.
+- Ran `npm run build` successfully.
+- Added an explicitly opt-in live DynamoDB integration test controlled by `RUN_SESSION_DDB_INTEGRATION=true`.
+- Required `AWS_PROFILE=cms-dev`, `AWS_REGION=us-west-1`, and `CMS_SESSIONS_TABLE=CmsSessions` for live execution.
+- Completed a live integration test covering valid session creation, strongly consistent retrieval, raw-session-ID protection, expired-session rejection, valid-session deletion, and post-deletion retrieval.
+- The live test tracks both synthetic session IDs and performs cleanup in `finally` without logging raw IDs or credentials.
+- Standardized the root project on npm and removed the redundant root `pnpm-lock.yaml`; service-specific lockfiles were preserved.
+- Added the dedicated integration test npm script without making it part of ordinary unit test execution.
+
+### Follow-up items
+
+- Review the 27 dependency vulnerabilities reported by npm.
+- Review the existing Vite configuration-loader warning.
+- Review pending npm install-script approvals for `fsevents` and `sharp`.
+- Migrate future local administrator credentials from permanent source-profile credentials to IAM Identity Center or equivalent temporary credentials.
+- Implement Cognito Authorization Code + PKCE login and callback handling.
+- Add secure browser session cookies and server-side `/admin` protection.
+- Add Cognito logout, token refresh, and `cms-admin` authorization checks.
+- Add Cognito authorizers when the first protected API Gateway write endpoint is introduced.
+
+Cognito login integration is not considered complete in this milestone. No browser-cookie, protected-route, or protected-write work was added.

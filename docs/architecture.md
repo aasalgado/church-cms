@@ -116,12 +116,35 @@ This DynamoDB item schema is the approved v1 data model for Phase 4. It is a des
 
 Status: Sprint 4.4 completed for the read-only AWS CMS backend. The project now includes a provisioned DynamoDB table, Lambda function, and API Gateway REST API in `us-west-1`.
 
-### Provisioned backend resources (Sprint 4.4)
+### Provisioned backend resources (Sprints 4.4–4.5)
 
 - **DynamoDB table:** `CmsContent` — active, seeded with 9 CMS sections
+- **DynamoDB session table:** `CmsSessions` — provisioned through SAM with pay-per-request billing, a `sessionHash` partition key, and TTL enabled on `ttl`
 - **Lambda:** `content-read-function` — Node.js 24 runtime, deployed via AWS SAM and CloudFormation
 - **API Gateway:** `cms-content-api` — `dev` stage, public REST endpoints for read operations
 - **IAM / permissions:** The Lambda execution role grants DynamoDB read access (`GetItem` and `BatchGetItem`) to the `CmsContent` table. Separate Lambda resource-based permissions allow API Gateway to invoke the Lambda for the `GET /content` and `GET /content/{sectionId}` routes.
+
+### Server-managed administrator sessions (Sprint 4.5, Milestone 2)
+
+Next.js server utilities generate cryptographically random 32-byte opaque session IDs and store only their SHA-256 hexadecimal hash in `CmsSessions.sessionHash`. The implementation records a 24-hour absolute `sessionExpiresAt` value in epoch milliseconds. The DynamoDB `ttl` attribute is calculated seven days after `sessionExpiresAt` and uses epoch seconds for eventual cleanup.
+
+Session expiration is enforced by application code on every lookup, independently of DynamoDB TTL deletion timing. The DynamoDB record may remain briefly after application expiration until TTL cleanup runs.
+
+- `lib/auth/session-core.ts` provides random ID generation, SHA-256 hashing, session constants, and expiration checks.
+- `lib/auth/sessions.ts` is server-only and uses AWS SDK v3 `PutCommand`, `GetCommand`, and `DeleteCommand` through `DynamoDBDocumentClient`.
+- `createSession()` performs a conditional put to prevent accidental partition-key overwrites.
+- `getSession()` performs a strongly consistent lookup and rejects expired records.
+- `deleteSession()` removes a session record by hashed ID.
+
+The AWS SDK uses the default credential provider chain. Local development uses the `cms-dev` profile, while future ECS hosting can use an ECS task role without rewriting the session utilities.
+
+### Local least-privilege IAM (Sprint 4.5, Milestone 2)
+
+A manually created `CmsSessionsLocalDevRole` trusts the existing administrator IAM user relationship and supplies temporary credentials to local Next.js tooling through the `cms-dev` AWS CLI profile. The role's restricted inline permissions allow only `dynamodb:PutItem`, `dynamodb:GetItem`, and `dynamodb:DeleteItem` on the `CmsSessions` table ARN.
+
+This role was created manually and is intentionally not managed by SAM in the current milestone. The role assumption was verified with STS, `GetItem` succeeded, and an attempt to use `ListTables` was denied. STS supplies temporary credentials that renew automatically according to the assumed-role session configuration.
+
+The role separation reduces blast radius: infrastructure deployment credentials remain separate from application-runtime session permissions. Permanent administrator credentials still exist in the current source profile; migrating to AWS IAM Identity Center or a similar temporary-credential workflow is a future security follow-up. A future ECS task role can provide the equivalent DynamoDB permissions through a runtime role with no permanent access keys.
 
 ### Verified read-only endpoints
 
@@ -132,15 +155,19 @@ The published backend was validated in the `cms-backend-dev` stack in `us-west-1
 
 These endpoints read only the published content and validate the payload with Zod before returning the response. The Lambda uses DynamoDB `GetItem` and `BatchGetItem` to fetch section records and AWS SDK `unmarshall()` to convert `AttributeValue` objects into JavaScript objects before validation.
 
-### Scope remaining after Sprint 4.4
+### Remaining work after Sprint 4.5, Milestone 2
 
-Completed backend work for v1 includes the read-only infrastructure and public API layer. The following items remain deferred and are not part of Sprint 4.4:
+Completed backend work for v1 includes the read-only infrastructure, public API layer, Cognito infrastructure, and DynamoDB-backed administrator session management with verified least-privilege IAM access.
 
-- Frontend integration to call the API and render dynamic CMS content in the Next.js app
-- Admin UI editing, save drafts, and client-side state persistence
-- Draft authoring and publish workflow
-- Cognito authentication for admin endpoints
-- Authoring/publish API, validation, and versioning flows
+The following items remain pending:
+
+- Cognito hosted login integration using OAuth 2.0 Authorization Code Flow with PKCE.
+- Browser session cookies and administrator login/logout flows.
+- Authentication and authorization for protected admin routes and endpoints.
+- Frontend integration to call the API and render dynamic CMS content in the Next.js app.
+- Admin UI editing, save drafts, and client-side state persistence.
+- Draft authoring and publish workflow.
+- Authoring/publish API, validation, and versioning flows.
 
 ---
 
