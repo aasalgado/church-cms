@@ -1,7 +1,21 @@
+import { redirect } from "next/navigation";
+
+export const dynamic = "force-dynamic";
 import AdminPageClient from "./page.client";
 import contentService from "@/lib/content-service";
+import { requireAdmin } from "@/lib/auth/require-admin";
 
 export default async function AdminPage() {
+  const auth = await requireAdmin();
+
+  if (auth.status === "unauthenticated") {
+    redirect("/auth/login");
+  }
+
+  if (auth.status === "infrastructure-error") {
+    throw new Error("Administrator authentication unavailable");
+  }
+
   const eventBannerContent = await contentService.getPublished("event-banner");
   const heroContent = await contentService.getPublished("hero");
   const classScheduleContent =

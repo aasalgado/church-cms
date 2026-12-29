@@ -41,7 +41,7 @@
 
 ## Phase 3
 
-**Status: Active**
+**Status: Completed**
 
 ### Sprint 3.1
 
@@ -107,9 +107,9 @@
 
 ### Sprint 4.5
 
-- [ ] Cognito Hosted Login & Admin Authentication
-- [ ] Browser Session Cookies & Protected `/admin` Routes
-- [ ] Next.js frontend API integration for published CMS content following Sprint 4.4 backend completion
+- [x] Cognito Hosted Login & Admin Authentication — Completed
+- [x] Browser Session Cookies & Protected `/admin` Routes — Completed
+- [ ] Next.js frontend API integration for published CMS content
 - [x] DynamoDB-Backed Admin Sessions & Least-Privilege Local IAM — Completed
 
 ### Sprint 4.6
@@ -127,3 +127,20 @@
 ### Sprint 4.9
 
 - [ ] Monitoring & IAM Hardening
+
+---
+
+## Production Hardening (Deferred)
+
+The following items were identified during Milestone 3 and are deferred to a future sprint:
+
+- Reassess 27 npm dependency vulnerabilities.
+- Implement automated end-to-end authentication testing.
+- Migrate local administrator credentials from permanent source-profile to IAM Identity Center or equivalent temporary credentials.
+- Evaluate and implement protected API Gateway endpoint authorization strategy (Cognito JWT-based or IAM-based server-to-server).
+- Implement token retention, refresh, and revocation if required by the protected API architecture.
+- Implement server action and API mutation authentication and authorization enforcement.
+- Implement session invalidation on group membership changes.
+- Resolve Vite configuration-loader warning.
+- Resolve pending npm install-script approvals (`fsevents`, `sharp`).
+- Git commit and push Milestone 3 work.

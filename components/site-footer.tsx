@@ -52,10 +52,18 @@ export function SiteFooter({ content }: SiteFooterProps) {
           </div>
         </div>
 
-        <div className="mt-12 border-t border-background/15 pt-6 text-center text-sm text-background/60">
-          <p>
-            &copy; {new Date().getFullYear()} {content.copyright}
-          </p>
+        <div className="mt-12 border-t border-background/15 pt-6 text-sm text-background/60">
+          <div className="flex flex-col items-center justify-between gap-2 sm:flex-row">
+            <p>
+              &copy; {new Date().getFullYear()} {content.copyright}
+            </p>
+            <a
+              href="/admin"
+              className="transition-colors hover:text-background focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-background/60"
+            >
+              Admin Portal
+            </a>
+          </div>
         </div>
       </div>
     </footer>

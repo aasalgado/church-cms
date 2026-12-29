@@ -19,6 +19,7 @@ import { ClassSchedule } from "@/components/class-schedule";
 import { SiteNavbar } from "@/components/site-navbar";
 import { SiteFooter } from "@/components/site-footer";
 import { StudioIntroduction } from "@/components/studio-introduction";
+import { AdminHeader } from "@/components/admin/admin-header";
 import type {
   EventBannerContent,
   HeroContent,
@@ -179,12 +180,10 @@ export default function AdminPageClient(props: {
     sections.find((section) => section.id === activeSection) ?? sections[0];
 
   return (
-    <div className="min-h-screen bg-background px-4 py-10 text-foreground">
-      <div className="mx-auto flex max-w-6xl flex-col gap-8">
+    <div className="min-h-screen bg-background text-foreground">
+      <AdminHeader />
+      <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-10">
         <div className="space-y-2">
-          <p className="text-sm font-medium uppercase tracking-[0.2em] text-muted-foreground">
-            Admin
-          </p>
           <h1 className="text-3xl font-semibold">Content editor</h1>
           <p className="max-w-2xl text-sm text-muted-foreground">
             Select a section to edit its content and preview changes in real

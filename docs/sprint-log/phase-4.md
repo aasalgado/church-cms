@@ -145,16 +145,20 @@ Establish the Cognito User Pool and initial authentication flow for CMS administ
 - Created the `CmsAdminUserPool` Cognito User Pool with the following settings:
   - Email-based sign-up and sign-in.
   - Auto-verified email addresses.
-  - Custom `admin` app client with secret, limited to `ADMIN_NO_SRP_AUTH` authentication flow.
-  - Explicitly set read and write permissions for the `email` attribute.
-  - Enabled user pool resource server with `cms-admin` scope.
-- Configured a custom domain for the Cognito User Pool.
-- Set up a test user in the Cognito User Pool with the `admin` group and `cms-admin` scope.
-- Updated the `dev` stage of the `cms-content-api` to include a Cognito authorizer for the `cms-admin` resource server scope.
+  - Public app client (`GenerateSecret: false`) configured for the OAuth 2.0 Authorization Code flow with PKCE.
+  - `AllowAdminCreateUserOnly: true` — self-registration is disabled.
+  - `EnableTokenRevocation: true` and `PreventUserExistenceErrors: ENABLED`.
+  - Allowed OAuth scopes: `openid`, `email`, `profile`.
+  - `ExplicitAuthFlows` limited to `ALLOW_REFRESH_TOKEN_AUTH`; no `ADMIN_NO_SRP_AUTH` or similar server-side flows.
+  - No resource server or custom scopes defined.
+- Configured a custom hosted-login domain for the Cognito User Pool.
+- Created the `cms-admin` Cognito User Pool Group for administrator authorization.
+- Set up a test administrator user assigned to the `cms-admin` group.
+- No Cognito API Gateway authorizer was added in this milestone. The existing public read endpoints remain unauthenticated. Protected write endpoint authorization will be evaluated before the first protected write endpoint is implemented.
 
 ### Next Steps
 
-The next milestone will integrate the Cognito authentication flow into the admin interface, replacing the static login form with Cognito-hosted UI or custom UI components.
+The next milestone will implement DynamoDB-backed administrator sessions as the server-side foundation before adding Cognito login routes and browser cookies.
 
 ---
 
@@ -224,6 +228,74 @@ This separation keeps infrastructure administration credentials separate from ap
 - Implement Cognito Authorization Code + PKCE login and callback handling.
 - Add secure browser session cookies and server-side `/admin` protection.
 - Add Cognito logout, token refresh, and `cms-admin` authorization checks.
-- Add Cognito authorizers when the first protected API Gateway write endpoint is introduced.
+- Add Cognito authorizers when the first protected API Gateway write endpoint is introduced. *(Note: the protected API authorization strategy is pending reevaluation following Milestone 3. See ADR-003 and ADR-004 in `docs/architecture.md`.)*
 
 Cognito login integration is not considered complete in this milestone. No browser-cookie, protected-route, or protected-write work was added.
+
+---
+
+## Sprint 4.5, Milestone 3 — Full Authentication Implementation
+
+### Status
+
+Completed
+
+### Goal
+
+Implement the complete OAuth 2.0 Authorization Code flow with PKCE, browser session cookies, protected admin routes, secure logout, and administrative navigation controls. Deliver a fully authenticated admin experience backed by Cognito and DynamoDB.
+
+### Tasks
+
+- **3.1 — Authentication architecture review:** Reviewed the existing Cognito User Pool, DynamoDB session foundation, and planned the full authentication flow before writing any code.
+- **3.2 — Cognito configuration utilities:** Implemented `lib/auth/cognito.ts`. `getCognitoConfig()` validates all required environment variables and constructs all Cognito endpoints including the hosted login URL, token endpoint, JWKS URI, and logout endpoint. The logout endpoint includes `client_id` and `logout_uri` as query parameters.
+- **3.3 — State, nonce and PKCE utilities:** Implemented `lib/auth/oauth-security.ts`. Generates 32-byte cryptographically random state, nonce, and PKCE code verifier values. Derives the S256 PKCE code challenge using SHA-256.
+- **3.4 — Encrypted OAuth transaction cookies:** Implemented `lib/auth/oauth-transaction.ts`. Stores OAuth state, nonce, and PKCE verifier in an AES-256-GCM JWE-encrypted cookie with a 10-minute expiry. Payload is versioned (`v: 1`) and validated with strict field-count checks on read. Cookie path is restricted to `/auth`.
+- **3.5 — Hosted login route:** Implemented `app/auth/login/route.ts` as a GET handler. Generates PKCE parameters, sets the encrypted transaction cookie, and redirects the browser to the Cognito hosted login page.
+- **3.6 — Authorization code exchange and JWT verification:** Implemented `lib/auth/oauth-tokens.ts` for authorization code exchange with a 10-second timeout and HTTPS enforcement. Implemented `lib/auth/jwt.ts` for RS256 JWT verification against the Cognito JWKS endpoint. JWKS responses are cached with a 5-second fetch timeout, 30-second retry cooldown, and 10-minute cache lifetime. Validates issuer, audience, token_use, client_id, nonce, email_verified, subject consistency, and `cms-admin` group membership.
+- **3.7 — Authentication callback and administrator session cookie utilities:** Implemented `app/auth/callback/route.ts`. Validates the OAuth state parameter using `timingSafeEqual`, exchanges the authorization code, verifies ID and access tokens, creates a DynamoDB session, sets the session cookie, and deletes the transaction cookie. If a DynamoDB session was successfully created but a subsequent callback operation fails, best-effort cleanup attempts to delete the newly created session record before returning an error response. Implemented `lib/auth/admin-session.ts` for cookie name resolution, base64url session ID validation, and `setAdminSessionCookie`, `readAdminSessionCookie`, and `deleteAdminSessionCookie` helpers. Cookies are HttpOnly, SameSite=Lax, and Secure in production.
+- **3.8.1 — Protected routes and logout architecture review:** Reviewed the planned approach for server-side route protection and logout before implementation.
+- **3.8.2 — Reusable server-side authentication guard:** Implemented `lib/auth/require-admin.ts`. `requireAdmin()` accepts optional `cookieStore`, `env`, and `nowMs` parameters for testability. Returns a discriminated union: `authenticated | unauthenticated | infrastructure-error`. Validates the session cookie, performs a strongly consistent DynamoDB lookup, checks all session record fields, and verifies `cms-admin` group membership. Fails closed on any unexpected condition.
+- **3.8.3 — Protected administrator page:** Integrated `requireAdmin()` into `app/admin/page.tsx` before any content loads. Unauthenticated results redirect to `/auth/login`. Infrastructure errors throw, triggering the Next.js error boundary. Added `export const dynamic = "force-dynamic"` to prevent static prerendering, which would make `cookies()` unavailable and cause `requireAdmin()` to return `infrastructure-error`.
+- **3.8.4 — Secure logout route:** Implemented `app/auth/logout/route.ts` as a POST-only handler. Operation order: config validation → exact Origin header comparison → Sec-Fetch-Site validation → session cookie read → Cognito logout URL construction → response preparation including `deleteAdminSessionCookie` → DynamoDB `deleteSession`. If DynamoDB deletion fails, the prepared response (including the cleared cookie) is discarded and an error is returned, preserving the browser cookie to allow retry. The raw `origin` header is compared directly against `new URL(appBaseUrl).origin` without normalization, rejecting any value that includes a path, query string, fragment, or credentials even if the parsed origin would match.
+- **3.8.5 — Administrative navigation controls:** Added an Admin Portal link to the public site footer (`components/site-footer.tsx`). Extracted a reusable `AdminHeader` component (`components/admin/admin-header.tsx`) with a Brand Gold label, an outlined View Website anchor, and a text-style Logout POST form button. Integrated `AdminHeader` into `app/admin/page.client.tsx`. `AdminHeader` carries no `"use client"` directive and is a reusable presentational component imported into the client component tree.
+- **3.8.6 — Automated and live browser verification:** Automated end-to-end authentication testing is deferred. Manual live authentication testing and DynamoDB integration testing were completed: login redirect, Cognito hosted login, callback handling, session cookie issuance, DynamoDB session record creation, protected admin page access, and logout with session deletion were all verified in a live browser session.
+- **3.9 — Final authentication security review:** Comprehensive read-only security review completed. One Medium finding identified: `typescript.ignoreBuildErrors: true` in `next.config.mjs`. All other findings were Informational. Milestone 3 was declared ready pending the Medium fix.
+- **3.9.1 — TypeScript build safety remediation:** Removed `typescript.ignoreBuildErrors: true` from `next.config.mjs`. The empty `typescript` block was also removed. The build now enforces TypeScript validation on every run.
+- **3.10 — Documentation and Git commit:** Documentation updated to reflect the completed Milestone 3 implementation. Git commit pending approval.
+
+### Security controls implemented
+
+- OAuth 2.0 Authorization Code flow with S256 PKCE — no implicit flow, no client secret in browser.
+- State and nonce parameters validated on every callback using `timingSafeEqual`.
+- OAuth transaction parameters encrypted with AES-256-GCM; cookie expires in 10 minutes and is path-restricted to `/auth`.
+- RS256 JWT verification with JWKS caching; issuer, audience, token_use, client_id, nonce, email_verified, subject consistency, and group membership all validated.
+- Cognito tokens are not retained after the callback. The session record stores only the administrator's email and group membership as an authorization snapshot. Future protected API authorization strategy will be evaluated before the first protected write endpoint is implemented.
+- Session IDs are 32-byte cryptographically random values. Only the SHA-256 hex digest is stored in DynamoDB.
+- Session cookies are HttpOnly, SameSite=Lax, and Secure in production. SameSite=Lax is intentional: it permits the temporary OAuth transaction cookie to accompany the cross-site Cognito callback redirect and avoids potential post-login session redirect issues. Logout has independent CSRF protection via exact Origin header comparison.
+- Logout is POST-only with exact Origin header comparison and Sec-Fetch-Site validation.
+- `requireAdmin()` fails closed on any unexpected condition.
+- `export const dynamic = "force-dynamic"` prevents static prerendering of the protected admin page.
+- TypeScript build validation enforced; `ignoreBuildErrors` removed.
+
+### Architectural decisions
+
+- **SameSite=Lax accepted trade-off:** Required for the OAuth callback flow. Logout CSRF protection is provided independently by Origin header validation. Documented as an accepted trade-off.
+- **Tokens not retained post-callback:** Cognito ID and access tokens are used only during the callback to verify identity and group membership. The session record stores an authorization snapshot (email, groups) rather than live tokens. Future token retention, refresh, and revocation requirements must be evaluated alongside the protected API architecture.
+- **Authorization snapshot model:** Existing sessions retain their authorization snapshot until expiration or explicit invalidation. Group membership changes in Cognito do not affect active sessions.
+- **Concurrent login attempts:** Concurrent login attempts within the same browser cookie context overwrite the temporary OAuth transaction cookie. This does not prevent multiple administrators from maintaining independent sessions in separate browser contexts.
+- **Protected API authorization deferred:** The authentication and authorization strategy for protected API Gateway endpoints will be evaluated before implementing the first protected write endpoint. Potential approaches include Cognito JWT-based authorization and IAM-based server-to-server authorization. Future server actions and API mutations must independently enforce authentication and authorization.
+
+### Test results
+
+- 176 automated tests across 14 test suites — all passing.
+- Key suites: `lib/auth/require-admin` (10 tests), `app/auth/logout/route` (28 tests), `app/admin/page` (3 tests), `lib/auth/sessions` (15 tests), `lib/auth/jwt`, `lib/auth/oauth-transaction`, `lib/auth/oauth-security`, `lib/auth/admin-session`, `lib/auth/cognito`.
+- `session-core.ts` intentionally carries no `server-only` import to remain independently testable outside the Next.js server context.
+- Live DynamoDB integration test completed separately under `RUN_SESSION_DDB_INTEGRATION=true`.
+
+### Known limitations and deferred items
+
+- 27 npm dependency vulnerabilities previously reported; pending reassessment.
+- Automated end-to-end authentication testing deferred.
+- Permanent source-profile IAM credentials remain in use locally; migration to IAM Identity Center or equivalent temporary credentials is a future security follow-up.
+- Existing Vite configuration-loader warning and pending npm install-script approvals (`fsevents`, `sharp`) carried forward from Milestone 2.
+- Git commit and push pending approval.

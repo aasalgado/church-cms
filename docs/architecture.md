@@ -155,19 +155,77 @@ The published backend was validated in the `cms-backend-dev` stack in `us-west-1
 
 These endpoints read only the published content and validate the payload with Zod before returning the response. The Lambda uses DynamoDB `GetItem` and `BatchGetItem` to fetch section records and AWS SDK `unmarshall()` to convert `AttributeValue` objects into JavaScript objects before validation.
 
-### Remaining work after Sprint 4.5, Milestone 2
+### Completed backend work through Sprint 4.5, Milestone 3
 
-Completed backend work for v1 includes the read-only infrastructure, public API layer, Cognito infrastructure, and DynamoDB-backed administrator session management with verified least-privilege IAM access.
+Completed backend work for v1 includes the read-only infrastructure, public API layer, Cognito infrastructure, DynamoDB-backed administrator session management with verified least-privilege IAM access, and the full OAuth 2.0 Authorization Code flow with PKCE including browser session cookies, protected admin routes, and secure logout.
 
 The following items remain pending:
 
-- Cognito hosted login integration using OAuth 2.0 Authorization Code Flow with PKCE.
-- Browser session cookies and administrator login/logout flows.
-- Authentication and authorization for protected admin routes and endpoints.
-- Frontend integration to call the API and render dynamic CMS content in the Next.js app.
+- Next.js frontend integration to call the API and render dynamic CMS content.
 - Admin UI editing, save drafts, and client-side state persistence.
 - Draft authoring and publish workflow.
 - Authoring/publish API, validation, and versioning flows.
+- Protected API Gateway endpoint authorization strategy (to be evaluated before the first protected write endpoint is implemented).
+
+---
+
+## Authentication Architecture (Sprint 4.5, Milestone 3)
+
+### Flow overview
+
+The admin authentication flow uses OAuth 2.0 Authorization Code with S256 PKCE against the Cognito hosted login page. No client secret is used. Cognito tokens are verified during the callback and are not retained afterward.
+
+1. Browser navigates to `/auth/login`.
+2. Server generates a 32-byte random state, nonce, and PKCE code verifier. The S256 code challenge is derived from the verifier.
+3. OAuth parameters are encrypted with AES-256-GCM and stored in a short-lived transaction cookie (10-minute expiry, path `/auth`).
+4. Browser is redirected to the Cognito hosted login page.
+5. After successful login, Cognito redirects to `/auth/callback` with an authorization code and state parameter.
+6. Server decrypts the transaction cookie, validates the state using `timingSafeEqual`, and exchanges the code for Cognito tokens.
+7. ID and access tokens are verified: RS256 signature against the Cognito JWKS endpoint, issuer, audience, token_use, client_id, nonce, email_verified, subject consistency, and `cms-admin` group membership.
+8. A 32-byte opaque session ID is generated. Only its SHA-256 hex digest is stored in `CmsSessions`. The session record captures the administrator's email and group membership as an authorization snapshot.
+9. The session cookie is set (HttpOnly, SameSite=Lax, Secure in production). The transaction cookie is deleted. Cognito tokens are discarded.
+10. On subsequent requests, `requireAdmin()` reads the session cookie, looks up the hashed session ID in DynamoDB, and validates the session record and group membership before allowing access.
+11. Logout is POST-only. The server validates the Origin header, reads the session cookie, prepares the cleared-cookie response, and then deletes the DynamoDB session record before returning the response.
+
+### Key files
+
+- `lib/auth/cognito.ts` — Cognito configuration and endpoint construction.
+- `lib/auth/oauth-security.ts` — State, nonce, and PKCE generation.
+- `lib/auth/oauth-transaction.ts` — AES-256-GCM encrypted transaction cookie.
+- `lib/auth/oauth-tokens.ts` — Authorization code exchange.
+- `lib/auth/jwt.ts` — RS256 JWT verification with JWKS caching.
+- `lib/auth/session-core.ts` — Session ID generation, SHA-256 hashing, and expiration constants. No `server-only` import; intentionally independently testable.
+- `lib/auth/sessions.ts` — DynamoDB-backed session operations (server-only).
+- `lib/auth/admin-session.ts` — Session cookie helpers (server-only).
+- `lib/auth/require-admin.ts` — Reusable server-side authentication guard (server-only).
+- `app/auth/login/route.ts` — Login redirect handler.
+- `app/auth/callback/route.ts` — OAuth callback handler.
+- `app/auth/logout/route.ts` — POST-only logout handler.
+- `app/admin/page.tsx` — Protected admin page; calls `requireAdmin()` before content loads.
+- `components/admin/admin-header.tsx` — Reusable presentational admin header with logout form.
+
+### Cookie configuration
+
+| Cookie | HttpOnly | SameSite | Secure | Path | Max-Age |
+|---|---|---|---|---|---|
+| Session (`cms_admin_session` / `__Host-cms_admin_session`) | Yes | Lax | Production only | `/` | 24 hours |
+| OAuth transaction (`cms_oauth_transaction`) | Yes | Lax | Production only | `/auth` | 10 minutes |
+
+Cookie names are controlled by `APP_ENV`. `production` uses the `__Host-` prefix; `local` and `test` use unprefixed names.
+
+SameSite=Lax is intentional for both cookies. It permits the temporary OAuth transaction cookie to accompany the cross-site Cognito callback redirect and avoids potential post-login session redirect issues. Logout CSRF protection is provided independently by exact Origin header comparison.
+
+### Session authorization snapshot
+
+The `CmsSessions` record stores the administrator's email and group membership at login time. Existing sessions retain this snapshot until expiration or explicit invalidation. Group membership changes in Cognito do not affect active sessions.
+
+### Concurrent login behavior
+
+Concurrent login attempts within the same browser cookie context overwrite the temporary OAuth transaction cookie. This does not prevent multiple administrators from maintaining independent sessions in separate browser contexts.
+
+### Future protected endpoint authorization
+
+The authentication and authorization strategy for protected API Gateway endpoints will be evaluated before implementing the first protected write endpoint. Potential approaches include Cognito JWT-based authorization and IAM-based server-to-server authorization. The current implementation does not retain Cognito tokens after the callback. Future token retention, refresh, and revocation requirements must be evaluated alongside the protected API architecture. Future server actions and API mutations must independently enforce authentication and authorization.
 
 ---
 
@@ -200,9 +258,8 @@ These options will be evaluated and implemented only when the team requires full
 
 - **ADR-001:** One DynamoDB item per editable CMS section. (Approved in Sprint 4.1)
 - **ADR-002:** No manifest in Version 1; React controls homepage composition. (Approved in Sprint 4.1)
-- **ADR-003:** Use Cognito for admin authentication; protect admin write/preview endpoints via JWT authorizers. (Approved in Sprint 4.1)
-
-Future architecture decisions and ADRs will be appended here as Phase 4 progresses.
+- **ADR-003:** Use Cognito for admin authentication; protect admin write/preview endpoints via JWT authorizers. (Approved in Sprint 4.1) — *Cognito remains the approved administrator identity provider. The protected API authorization portion of this decision is pending reevaluation following Milestone 3. Cognito JWT-based authorization and IAM-based server-to-server authorization will be evaluated before implementing the first protected write endpoint. See ADR-004 and the Authentication Architecture section.*
+- **ADR-004:** OAuth 2.0 Authorization Code flow with PKCE for admin authentication; server-managed opaque session cookies; Cognito tokens not retained post-callback; protected API Gateway authorization strategy deferred pending evaluation. (Approved in Sprint 4.5, Milestone 3)
 
 ---
 

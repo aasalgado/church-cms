@@ -12,9 +12,9 @@ Welcome to the project documentation.
 
 ## Project Status
 
-**Current Phase:** Phase 3 – Visual Rebrand
+**Current Phase:** Phase 4 – AWS Backend
 
-**Current Sprint:** Sprint 3.6 — Responsive QA & Final Visual Polish (Completed)
+**Current Sprint:** Sprint 4.5 — Cognito & Admin Authentication (Active — frontend API integration pending)
 
 ---
 
