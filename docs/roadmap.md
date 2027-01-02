@@ -87,7 +87,9 @@
 
 ## Phase 4
 
-**Status: Backend read-only milestone complete; frontend/admin work remains for later sprints**
+**Status: In Progress**
+
+---
 
 ### Sprint 4.1
 
@@ -109,12 +111,16 @@
 
 - [x] Cognito Hosted Login & Admin Authentication — Completed
 - [x] Browser Session Cookies & Protected `/admin` Routes — Completed
-- [ ] Next.js frontend API integration for published CMS content
+- [x] Next.js frontend API integration for published CMS content — Completed
 - [x] DynamoDB-Backed Admin Sessions & Least-Privilege Local IAM — Completed
+
+**Status: Completed**
 
 ### Sprint 4.6
 
 - [ ] Draft Persistence & Validation
+
+**Status: Active — Next Sprint**
 
 ### Sprint 4.7
 
@@ -127,8 +133,6 @@
 ### Sprint 4.9
 
 - [ ] Monitoring & IAM Hardening
-
----
 
 ## Production Hardening (Deferred)
 

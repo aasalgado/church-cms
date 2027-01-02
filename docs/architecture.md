@@ -8,10 +8,15 @@ This document records the target backend architecture for the RhythmAddict CMS (
 
 ## Current Architecture
 
-- **TypeScript content models:** Content shapes and interfaces live in `content/*.ts` (for example `content/home-content.ts` and `content/site-content.ts`). These provide the compile-time DTOs used by components.
-- **React state:** The admin editor stores drafts in client-side React state (`useState`) in `app/admin/page.tsx` and child editor components under `components/admin/`.
-- **Static content imports:** The public site (`app/page.tsx`) imports content modules directly and passes them into presentational components. There is no network API for content in the current codebase.
-- **Local draft editing:** Admin edits are held in-memory on the client. Unsaved edits are lost on refresh. There is no persistent draft or publish workflow today.
+- **TypeScript content models:** Content shapes and interfaces are defined as Zod schemas under `lib/schemas/`. TypeScript types are inferred with `z.infer` and re-exported from `content/*.ts` for backward compatibility with existing component imports.
+- **API-backed ContentService:** `lib/content-service.ts` implements the `ContentService` interface backed by the deployed API Gateway. Both `getPublished(sectionId)` and `getAllPublished()` fetch from the live AWS backend, validate responses with Zod, and throw on any failure. There is no local content fallback.
+- **Public homepage content flow:** `app/page.tsx` calls `contentService.getAllPublished()` once per request. A single `GET /content` request returns all 9 published sections. Each section payload is validated against its Zod schema before being passed to presentational components. `export const dynamic = "force-dynamic"` prevents static prerendering.
+- **Admin content flow:** `app/admin/page.tsx` calls `requireAdmin()` first. Unauthenticated requests redirect to `/auth/login` before any content is fetched. Authenticated requests call `contentService.getAllPublished()` once, destructure all 9 sections, and pass them as typed props to `AdminPageClient`. The admin editor continues to use local `useState` for drafts and live preview.
+- **React state:** The admin editor stores drafts in client-side React state (`useState`) in `app/admin/page.client.tsx` and child editor components under `components/admin/`. Unsaved edits are lost on refresh. There is no persistent draft or publish workflow yet.
+- **Caching:** Both public and admin content requests use `cache: "no-store"`. Every page load fetches fresh content from the API. A public-facing caching strategy (CDN, ISR, or stale-while-revalidate) is deferred to a future sprint.
+- **Request timeout:** All API requests use a 10-second `AbortController` timeout covering both the network round-trip and response body consumption.
+- **HTTPS enforcement:** `getBaseUrl()` validates `CMS_API_BASE_URL` with `new URL()` and rejects any value that does not use the `https:` protocol.
+- **Error handling:** All API failures — network errors, timeouts, non-2xx responses, non-JSON bodies, missing response wrappers, and Zod validation failures — throw immediately. Next.js surfaces these as error boundaries. There is no silent fallback to local content.
 
 ---
 
@@ -161,11 +166,39 @@ Completed backend work for v1 includes the read-only infrastructure, public API 
 
 The following items remain pending:
 
-- Next.js frontend integration to call the API and render dynamic CMS content.
 - Admin UI editing, save drafts, and client-side state persistence.
 - Draft authoring and publish workflow.
 - Authoring/publish API, validation, and versioning flows.
 - Protected API Gateway endpoint authorization strategy (to be evaluated before the first protected write endpoint is implemented).
+- Public-facing content caching strategy (CDN, ISR, or stale-while-revalidate) — deferred.
+
+### Next.js environment configuration
+
+The following environment variables are required for the Next.js application. All variables are server-side only. None use the `NEXT_PUBLIC_` prefix.
+
+| Variable | Purpose | Example / Notes |
+|---|---|---|
+| `AWS_REGION` | AWS region for DynamoDB session operations | `us-west-1` |
+| `COGNITO_USER_POOL_ID` | Cognito User Pool ID | `us-west-1_xxxxxxxxx` |
+| `COGNITO_APP_CLIENT_ID` | Cognito app client ID | |
+| `COGNITO_DOMAIN_PREFIX` | Cognito hosted-login domain prefix | |
+| `APP_BASE_URL` | Application base URL for OAuth callbacks and logout | `http://localhost:3000` (local) |
+| `APP_ENV` | Controls cookie names and Secure attribute | `local` or `production` |
+| `OAUTH_TRANSACTION_ENCRYPTION_KEY` | 32-byte Base64URL AES-256-GCM key for OAuth transaction cookies | Generate with `openssl rand -base64 32 \| tr '+/' '-_' \| tr -d '='` |
+| `CMS_SESSIONS_TABLE` | DynamoDB table name for administrator sessions | `CmsSessions` |
+| `CMS_API_BASE_URL` | Base URL of the deployed API Gateway content API | Retrieved from the `ApiUrl` CloudFormation stack output (see below) |
+| `AWS_PROFILE` | Local AWS CLI profile for DynamoDB session access | `cms-dev` (local development only) |
+
+`CMS_API_BASE_URL` is the base URL of the deployed `cms-content-api` API Gateway. The value follows the pattern `https://{api-id}.execute-api.{region}.amazonaws.com/{stage}`. Retrieve the deployed value from the CloudFormation stack output:
+
+```bash
+aws cloudformation describe-stacks \
+  --stack-name cms-backend-dev \
+  --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" \
+  --output text
+```
+
+This variable is consumed only by the server-side `ContentService` adapter. It must never be prefixed with `NEXT_PUBLIC_`. The public read endpoints are unauthenticated; no authorization header is required.
 
 ---
 
@@ -291,11 +324,11 @@ Sprint 4.3 added a minimal async `ContentService` boundary to decouple content c
 
 - **Service abstraction:** `lib/content-service.ts` implements a typed `ContentService` with two read operations: `getPublished<K extends SectionId>(sectionId: K)` and `getAllPublished()`.
 - **Typed mapping:** `ContentMap` / `ContentFor<K>` typings map each `sectionId` to its corresponding Zod-inferred TypeScript type so callers receive strongly typed payloads (e.g., `getPublished('hero')` returns `HeroContent`).
-- **Local source:** The current `ContentService` uses `LOCAL_CONTENT` (backed by `content/home-content.ts` and `content/site-content.ts`) as the temporary source. This keeps the runtime behavior unchanged while providing a single swap point for a future API adapter.
-- **Page & admin wiring:** `app/page.tsx` now loads published content via `contentService.getAllPublished()` (server-side) and the admin UI uses a server wrapper (`app/admin/page.tsx`) to load initial content with `contentService.getPublished(...)` before rendering the unchanged client editor (`app/admin/page.client.tsx`).
-- **Boundaries:** No persistence, publish, API adapter, or AWS integration was implemented in Sprint 4.3; runtime Zod validation was not added in this sprint and will be introduced when external/API content is consumed.
+- **Local source (removed):** Sprint 4.3 used `LOCAL_CONTENT` backed by `content/home-content.ts` and `content/site-content.ts` as a temporary source. This was replaced in Sprint 4.5 by the API-backed adapter. The local content files remain on disk as orphaned artifacts but are no longer imported by any production code.
+- **Page & admin wiring:** `app/page.tsx` loads all published content via a single `contentService.getAllPublished()` call. `app/admin/page.tsx` calls `requireAdmin()` before content is fetched, then calls `contentService.getAllPublished()` once for all 9 sections.
+- **Boundaries:** No persistence, publish, or draft workflow was implemented in Sprint 4.3 or Sprint 4.5. Runtime Zod validation is now applied to all API responses in the adapter.
 
-This service boundary makes migrating to a network-backed adapter straightforward: future work can replace the local `ContentService` implementation or introduce an adapter that performs network requests and Zod validation, without changing presentational components or editor behavior.
+The `ContentService` interface is unchanged. Presentational components and editor behavior required no modification when the local implementation was replaced by the API adapter.
 
 ---
 

@@ -299,3 +299,61 @@ Implement the complete OAuth 2.0 Authorization Code flow with PKCE, browser sess
 - Permanent source-profile IAM credentials remain in use locally; migration to IAM Identity Center or equivalent temporary credentials is a future security follow-up.
 - Existing Vite configuration-loader warning and pending npm install-script approvals (`fsevents`, `sharp`) carried forward from Milestone 2.
 - Git commit and push pending approval.
+
+---
+
+## Sprint 4.5, Milestone 4 — Next.js Frontend API Integration
+
+### Status
+
+Completed
+
+### Goal
+
+Replace the local `ContentService` implementation with a live API-backed adapter that fetches published CMS content from the deployed AWS backend. Consolidate the admin page from nine individual section requests to a single `getAllPublished()` call. Verify the full integration end-to-end against the live AWS environment.
+
+### Tasks
+
+- **4.5.4.1 — Architecture review:** Reviewed the existing `ContentService` interface, local implementation, and planned the API adapter before writing any code. Confirmed the interface contract (`getPublished`, `getAllPublished`) would be preserved unchanged so no presentational components or editor behavior would require modification.
+- **4.5.4.2 — Environment configuration:** Added `CMS_API_BASE_URL` to `.env.example` with a placeholder value, retrieval instructions, and a server-side-only note. Added the full environment variable table to `docs/architecture.md`.
+- **4.5.4.3 — API adapter implementation:** Replaced the local `ContentService` implementation in `lib/content-service.ts` with a fetch-based API adapter. `getBaseUrl()` validates `CMS_API_BASE_URL` using `new URL()` and enforces the `https:` protocol. `fetchWithTimeout()` uses `AbortController` with a 10-second timeout covering both the network round-trip and response body consumption. `getPublished()` calls `GET /content/{sectionId}`, unwraps `body.published`, and validates with Zod. `getAllPublished()` calls `GET /content`, unwraps `body.all`, iterates all 9 `SectionSchemas` keys, and validates each section. Both methods use `cache: "no-store"`. Added `export const dynamic = "force-dynamic"` to `app/page.tsx`. Added `@/` path alias to `vitest.config.ts`. Focused verification followed: timeout scope confirmed to cover body consumption; URL validation confirmed to enforce HTTPS and reject malformed values; incomplete content map rejection confirmed and tested; single-request assertion added with a valid 9-section fixture. Dead code `lib/content-service-api.ts` identified.
+- **4.5.4.4 — Admin page consolidation:** Replaced 9 individual `contentService.getPublished()` calls in `app/admin/page.tsx` with a single `contentService.getAllPublished()` call. All 9 section keys destructured inline. Auth guard order and all `AdminPageClient` props preserved.
+- **4.5.4.5 — Automated testing:** Updated `app/admin/page.test.ts`: mock changed from `getPublished` to `getAllPublished`; authenticated test asserts `toHaveBeenCalledTimes(1)`; both negative-path tests assert `getAllPublished` was not called. Confirmed `lib/content-service-api.ts` had no remaining imports and deleted the file. `vitest.config.ts` entry for `lib/content-service-api.test.ts` retained — that file contains the 22 live adapter tests targeting `lib/content-service.ts`. 195 tests passing across 14 suites.
+- **4.5.4.6 — Live AWS verification:** Added `CMS_API_BASE_URL` to `.env.local`. Verified `GET /content` and `GET /content/hero` return HTTP 200 with correct response shapes. Verified all 9 section content strings present in the rendered homepage HTML. Verified unauthenticated `/admin` redirects to `/auth/login` (HTTP 307). Verified API failure handling using a temporary invalid URL on port 3001 — application throws with no silent fallback. Confirmed no static content fallback imports exist in production code. Manual verification completed: Cognito login, all nine admin editors populated, live preview, logout, and protected route enforcement.
+- **4.5.4.7 — Documentation and commit:** Updated `docs/architecture.md` to document the API-backed `ContentService`, public and admin content retrieval flows, caching strategy, timeout, HTTPS enforcement, and error handling. Removed stale static content references. Updated `docs/roadmap.md`: Sprint 4.5 marked Completed, Sprint 4.6 marked Active. Updated `docs/README.md` to Sprint 4.6. Appended Milestone 4 entry to `docs/sprint-log/phase-4.md`. Final verification: `tsc --noEmit` clean, 195/195 tests passing, `npm run build` clean, `git diff --check` clean.
+
+### Adapter implementation details
+
+- `lib/content-service.ts` is fully replaced. Imports `server-only` and `SectionSchemas`/`SectionId` from `@/lib/schemas`.
+- `ContentMap` is derived via `ReturnType<SectionSchemas[K]["parse"]>`.
+- `getBaseUrl()` parses with `new URL()`, enforces `https:` protocol, strips trailing slash.
+- `fetchWithTimeout()` uses `AbortController` (10s); `res.json()` is called inside the try block so the timeout covers body consumption; returns a synthetic Response with a pre-resolved body.
+- Both methods use `cache: "no-store"`. A public-facing caching strategy is deferred.
+- All API failures throw immediately. There is no local content fallback.
+
+### Test results
+
+- 195 automated tests across 14 test suites — all passing.
+- Net +19 tests from Milestone 3 baseline (176): 22 new adapter tests in `lib/content-service-api.test.ts` replacing 4 old draft tests (+18), plus 1 additional fixture correction test.
+- `app/admin/page.test.ts` updated: mock changed from `getPublished` to `getAllPublished`; authenticated test asserts `toHaveBeenCalledTimes(1)`; both negative-path tests assert `getAllPublished` was not called.
+
+### Live integration verification results
+
+| Check | Result |
+|---|---|
+| `GET /content` (AWS) | HTTP 200, all 9 sections present |
+| `GET /content/hero` (AWS) | HTTP 200, correct shape with `published` and `metadata` |
+| `GET /content/nonexistent-section` (AWS) | HTTP 404, `{"message":"unknown sectionId"}` |
+| Homepage HTML (localhost) | All 9 section content strings present |
+| Unauthenticated `/admin` | HTTP 307 → `/auth/login` |
+| API failure (invalid URL) | Throws, no silent fallback |
+| Static content fallback imports | None found in production code |
+| Manual: Cognito login → admin portal | All 9 editors populated, live preview working |
+| Manual: Logout | Session cleared, redirect to login |
+| Manual: Protected route after logout | Redirects to login |
+
+### Known limitations and deferred items
+
+- Public-facing content caching strategy (CDN, ISR, or stale-while-revalidate) deferred to a future sprint.
+- `content/home-content.ts` and `content/site-content.ts` remain on disk as orphaned artifacts; no longer imported by any production code. Cleanup deferred.
+- All Production Hardening items from Milestone 3 carried forward.

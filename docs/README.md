@@ -14,7 +14,7 @@ Welcome to the project documentation.
 
 **Current Phase:** Phase 4 – AWS Backend
 
-**Current Sprint:** Sprint 4.5 — Cognito & Admin Authentication (Active — frontend API integration pending)
+**Current Sprint:** Sprint 4.6 — Draft Persistence & Validation (Active)
 
 ---
 

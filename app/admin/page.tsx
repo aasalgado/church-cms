@@ -16,19 +16,17 @@ export default async function AdminPage() {
     throw new Error("Administrator authentication unavailable");
   }
 
-  const eventBannerContent = await contentService.getPublished("event-banner");
-  const heroContent = await contentService.getPublished("hero");
-  const classScheduleContent =
-    await contentService.getPublished("class-schedule");
-  const studioIntroductionContent = await contentService.getPublished(
-    "studio-introduction",
-  );
-  const danceStylesContent = await contentService.getPublished("dance-styles");
-  const instructorContent = await contentService.getPublished("instructor");
-  const locationContactContent =
-    await contentService.getPublished("location-contact");
-  const siteContent = await contentService.getPublished("navbar");
-  const siteFooterContent = await contentService.getPublished("footer");
+  const {
+    "event-banner": eventBannerContent,
+    hero: heroContent,
+    "class-schedule": classScheduleContent,
+    "studio-introduction": studioIntroductionContent,
+    "dance-styles": danceStylesContent,
+    instructor: instructorContent,
+    "location-contact": locationContactContent,
+    navbar: siteContent,
+    footer: siteFooterContent,
+  } = await contentService.getAllPublished();
 
   return (
     <AdminPageClient

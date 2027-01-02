@@ -5,7 +5,7 @@ vi.mock("server-only", () => ({}));
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   redirect: vi.fn(),
-  getPublished: vi.fn(),
+  getAllPublished: vi.fn(),
 }));
 
 vi.mock("@/lib/auth/require-admin", () => ({
@@ -17,7 +17,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/lib/content-service", () => ({
-  default: { getPublished: mocks.getPublished },
+  default: { getAllPublished: mocks.getAllPublished },
 }));
 
 vi.mock("./page.client", () => ({
@@ -31,7 +31,17 @@ beforeEach(() => {
   mocks.redirect.mockImplementation((url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
   });
-  mocks.getPublished.mockResolvedValue({});
+  mocks.getAllPublished.mockResolvedValue({
+    "event-banner": {},
+    hero: {},
+    "class-schedule": {},
+    "studio-introduction": {},
+    "dance-styles": {},
+    instructor: {},
+    "location-contact": {},
+    navbar: {},
+    footer: {},
+  });
 });
 
 describe("AdminPage authentication guard", () => {
@@ -43,7 +53,7 @@ describe("AdminPage authentication guard", () => {
 
     await expect(AdminPage()).resolves.not.toThrow();
 
-    expect(mocks.getPublished).toHaveBeenCalledTimes(9);
+    expect(mocks.getAllPublished).toHaveBeenCalledTimes(1);
     expect(mocks.redirect).not.toHaveBeenCalled();
   });
 
@@ -53,7 +63,7 @@ describe("AdminPage authentication guard", () => {
     await expect(AdminPage()).rejects.toThrow("NEXT_REDIRECT:/auth/login");
 
     expect(mocks.redirect).toHaveBeenCalledWith("/auth/login");
-    expect(mocks.getPublished).not.toHaveBeenCalled();
+    expect(mocks.getAllPublished).not.toHaveBeenCalled();
   });
 
   it("throws a generic error without loading content for infrastructure failures", async () => {
@@ -63,7 +73,7 @@ describe("AdminPage authentication guard", () => {
       "Administrator authentication unavailable",
     );
 
-    expect(mocks.getPublished).not.toHaveBeenCalled();
+    expect(mocks.getAllPublished).not.toHaveBeenCalled();
     expect(mocks.redirect).not.toHaveBeenCalled();
   });
 });

@@ -9,6 +9,8 @@ import { LocationContact } from "@/components/location-contact";
 import { SiteFooter } from "@/components/site-footer";
 import contentService from "@/lib/content-service";
 
+export const dynamic = "force-dynamic";
+
 export default async function Page() {
   const all = await contentService.getAllPublished();
 
